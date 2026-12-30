@@ -1,0 +1,24 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	@authorized {
+		path /mcp
+		header Authorization "Bearer {$MCP_TOKEN}"
+		not header Origin *
+	}
+	handle @authorized {
+		reverse_proxy 127.0.0.1:8765 {
+			header_up Host 127.0.0.1:8765
+			header_up Authorization "Bearer {$UPSTREAM_TOKEN}"
+			flush_interval -1
+		}
+	}
+	handle /mcp {
+		header WWW-Authenticate Bearer
+		respond "Authentication required" 401
+	}
+	respond 404
+}

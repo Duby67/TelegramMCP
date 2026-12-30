@@ -1,0 +1,14 @@
+# Upstream manages credentials and permissions via login/configure.
+# Keep these transport settings unchanged for the deployment gateway.
+http_port = 8765
+http_token_path = "/token/mcp.token"
+allowed_chat_ids = []
+allowed_folder_ids = []
+allow_all_chats = false
+allow_public_channel_reads = false
+allow_public_channel_discovery = false
+allow_attachment_downloads = false
+allow_drafts = false
+allow_send_messages = false
+allow_send_files = false
+allow_bot_callbacks = false
