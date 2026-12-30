@@ -14,6 +14,7 @@ COPY --from=caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031f
 RUN install -m 0755 /tmp/caddy-original /usr/local/bin/caddy && rm /tmp/caddy-original
 COPY --chown=10001:10001 deploy/config.toml /profile/config/telegram-mcp/config.toml
 COPY deploy/gateway.Caddyfile deploy/gateway.sh deploy/healthcheck.py /opt/deploy/
+COPY deploy/licenses/Caddy-LICENSE /usr/local/share/licenses/caddy/LICENSE
 RUN chmod 600 /profile/config/telegram-mcp/config.toml
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
