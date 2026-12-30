@@ -53,6 +53,12 @@ services:
     cap_drop: [ALL]
     mem_limit: 128m
     pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "/opt/deploy/healthcheck.py", "8080"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     logging: *logging
 
 volumes:
