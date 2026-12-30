@@ -1,15 +1,11 @@
 services:
   telegram-mcp:
-    image: ghcr.io/duby67/telegrammcp:latest
-    env_file: .env
-    environment:
-      TELEGRAM_SESSION_DIR: /data
-      MCP_HOST: 0.0.0.0
-      MCP_PORT: "8000"
+    image: ${MCP_IMAGE:-ghcr.io/duby67/telegrammcp:latest}
     ports:
-      - "127.0.0.1:${MCP_PORT:-8000}:8000"
+      - "127.0.0.1:${MCP_PORT:-8000}:8080"
     volumes:
-      - telegram-session:/data
+      - telegram-profile-v2:/profile
+      - telegram-origin-token:/token
     restart: unless-stopped
     init: true
     read_only: true
@@ -17,15 +13,54 @@ services:
       - /tmp
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
+    cap_drop: [ALL]
     mem_limit: 512m
     pids_limit: 128
-    logging:
+    healthcheck:
+      test: ["CMD", "python", "/opt/deploy/healthcheck.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: &logging
       driver: json-file
       options:
         max-size: 10m
         max-file: "3"
 
+  gateway:
+    image: ${MCP_IMAGE:-ghcr.io/duby67/telegrammcp:latest}
+    network_mode: "service:telegram-mcp"
+    depends_on:
+      telegram-mcp:
+        condition: service_healthy
+        restart: true
+    entrypoint: ["/bin/sh", "/opt/deploy/gateway.sh"]
+    command: []
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      XDG_DATA_HOME: /tmp/caddy-data
+      XDG_CONFIG_HOME: /tmp/caddy-config
+    volumes:
+      - telegram-origin-token:/token:ro
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "/opt/deploy/healthcheck.py", "8080"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *logging
+
 volumes:
-  telegram-session:
+  telegram-profile-v2:
+  telegram-origin-token:

@@ -2,164 +2,143 @@
 
 **English** · [Русский](docs/ru/README.md)
 
-A self-hosted MCP service for reading and sending messages through your Telegram account. Private chats, groups, and channels share the same tools and dialog IDs. Telegram still enforces the account's permissions: subscribing to a channel does not grant permission to publish there.
+Self-hosted deployment of [Telegram Context MCP](https://github.com/egor-fedorov/telegram-mcp)
+for a Linux server or a local development machine. TelegramMCP packages the upstream
+PyPI distribution `telegram-context-mcp` at a locked version; it does not implement its
+own Telegram client, MCP tools, or access policies.
 
-## Deployment model
+## Architecture
 
-One Docker image exposes one Streamable HTTP MCP API at `/mcp`:
-
-| Deployment | Connection |
-| --- | --- |
-| Local Docker service | An agent connects to `http://127.0.0.1:8000/mcp`. Compose publishes the port on loopback only. |
-| Docker service on a server | A compatible remote client connects through an HTTPS reverse proxy with bearer authentication. |
-
-Users operate their own deployments; no centrally hosted service is required. Each deployment uses one Telegram account and one persistent session. Run only one service or operator command against that session at a time.
-
-Server mode currently supports a static bearer token. It does not yet implement OAuth or a published ChatGPT plugin. A browser or cloud integration that requires OAuth needs that additional implementation; deploying this version on a VPS alone does not make it compatible with every plugin host.
-
-## Docker quick start
-
-Install Docker with Compose. In WSL, enable Docker Desktop integration for your distribution.
-
-1. In an empty directory, download the Compose file and the configuration example, then set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` in `.env` from [Telegram's application settings](https://my.telegram.org/apps):
-
-   ```bash
-   curl -fsSL -o compose.yaml https://raw.githubusercontent.com/Duby67/TelegramMCP/main/compose.yaml
-   curl -fsSL -o .env https://raw.githubusercontent.com/Duby67/TelegramMCP/main/.env.example
-   ```
-
-2. Pull the published image and log in interactively:
-
-   ```bash
-   docker compose pull
-   docker compose run --rm telegram-mcp auth
-   ```
-
-   Enter your phone number, login code, and 2FA password if requested. The code and password use hidden terminal prompts. Login is an operator command and is never exposed to the agent.
-
-3. Start the service:
-
-   ```bash
-   docker compose up -d
-   curl http://127.0.0.1:8000/health
-   ```
-
-   The health endpoint returns `{"status":"ok"}` after startup. It is a liveness endpoint, not a live check of Telegram connectivity.
-
-   Without valid configuration, an authorized session, or a Telegram connection, the service does not restart in a loop: it stays unhealthy and reports the reason once in `docker compose logs`. It rechecks the session every 10 seconds and starts after a successful `auth`; configuration changes require `docker compose up -d`.
-
-4. Connect your agent and ask it to list your chats and channels. The list contains metadata only; reading history and sending messages initially remain blocked. Ask the agent to work with a selected dialog, then confirm the read or write permission in your MCP client's confirmation UI. No dialog IDs need to be copied into `.env`.
-
-Compose stores the session and `permissions.sqlite` in the `telegram-session` named volume and runs the container as UID 10001 with a read-only root filesystem, a 512 MB memory limit, a 128-process limit, and logs rotated at three 10 MB files. Normal restarts and image updates retain the session and confirmed permissions. `docker compose down -v` deletes both and requires a new login and new permissions.
-
-Stop the running service before another `auth` or `dialogs` command:
-
-```bash
-docker compose stop telegram-mcp
-docker compose run --rm telegram-mcp dialogs
-docker compose up -d
+```text
+MCP client -- HTTPS (server) / loopback (local) --> gateway :8080
+                                                     |
+                          private upstream token + loopback :8765
+                                                     |
+                                   Telegram Context MCP --> Telegram
 ```
 
-After changing `.env`, run `docker compose up -d` to recreate the service with the new configuration; a plain restart does not reload its environment.
+The two services share a network namespace, not account files. Only the authenticated
+gateway is published, on host loopback by default. The upstream token and Telegram
+profile have separate volumes. Both containers run as a non-root user with restricted
+resources. The gateway rejects browser Origin headers; it is intended for MCP hosts.
 
-## Connecting an agent
+This is a single-account, trusted-client deployment, not a multi-user Telegram SaaS.
+OAuth and direct ChatGPT/Dot compatibility are not implemented or verified.
 
-Choose Streamable HTTP and use `http://127.0.0.1:8000/mcp`. The service does not provide STDIO transport. It uses stateful MCP sessions and SSE responses to deliver user confirmation requests; a reverse proxy must support streaming and preserve `Mcp-Session-Id`.
+## Docker (server or local)
 
-The MCP host must support form elicitation and present permission requests to the user. If confirmation is unsupported, declined, cancelled, or fails, no permission is granted. The server trusts the host's confirmation response: use a host that requires a human response and never automatically answers elicitation using the model. Text such as “the user approved” in an ordinary tool argument cannot grant access.
+Requirements: Docker with Compose v2. On Windows, use Docker Desktop with Linux
+containers. Clone this repository and open its directory:
 
-For a compatible client using MCP server configuration, set its server URL and, if configured, its bearer token. For example, Codex's `config.toml` can contain:
+```sh
+git clone https://github.com/Duby67/TelegramMCP.git
+cd TelegramMCP
+cp .env.example .env
+```
+
+Generate a different random client token with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Set `MCP_TOKEN` in the private `.env` file. Do not share it in chat or commit it.
+
+Build this checkout before running it (the previously published image uses the old
+implementation):
+
+```sh
+docker build -t telegram-mcp:local .
+```
+
+Set `MCP_IMAGE=telegram-mcp:local` in `.env`. After a deployment release is published,
+you can instead pin its published GHCR version or digest and use `docker compose pull`.
+
+Sign in interactively as the operator. Obtain an API ID and hash at
+[my.telegram.org](https://my.telegram.org/apps); enter them only in the terminal.
+The upstream login command saves the configuration and Telegram session privately.
+
+```sh
+docker compose stop gateway telegram-mcp
+docker compose run --rm telegram-mcp login --qr
+docker compose run --rm telegram-mcp configure
+docker compose up -d
+docker compose ps
+```
+
+Use `login` without `--qr` for phone-code login. Configure only the chats or folders the
+agent needs. Reading and writing are denied by default until the operator explicitly
+configures the corresponding permissions. See [upstream configuration](https://github.com/egor-fedorov/telegram-mcp/blob/v0.11.0/docs/configuration.md).
+
+For Codex, the endpoint is `http://127.0.0.1:8000/mcp` (adjust for `MCP_PORT`).
+Configure the client bearer token via its environment/secrets mechanism, not a
+committed settings file:
 
 ```toml
 [mcp_servers.telegram]
 url = "http://127.0.0.1:8000/mcp"
-# Add this when MCP_TOKEN is configured; set the same token in the client environment.
-# bearer_token_env_var = "TELEGRAM_MCP_CLIENT_TOKEN"
+bearer_token_env_var = "TELEGRAM_MCP_CLIENT_TOKEN"
 ```
 
-Agents inside another container cannot use the host's `127.0.0.1` address directly. Connect them through an explicitly configured private Docker network, require a token, and add the service hostname to `MCP_ALLOWED_HOSTS`.
+Set that client variable to the same value as `MCP_TOKEN`. Test with `get_status`,
+then read an explicitly permitted test chat. A healthy Docker container indicates an
+available authenticated transport, not a connected/authorized Telegram account.
 
-## Server deployment
+### Remote access
 
-Use the same image and Compose file on your server:
+Keep the Compose host port on loopback. On a VPS, configure a host reverse proxy with
+TLS, for example [deploy/Caddyfile](deploy/Caddyfile). Point DNS at the server, replace
+the example domain, and use `https://your-host/mcp` in the client. The proxy must
+preserve Authorization and MCP session headers and stream responses.
+Alternatively, use an SSH tunnel to the loopback port. Never publish port 8765 or
+expose the upstream token; do not make a client endpoint public without TLS and
+authentication. The gateway has a separate bearer credential and does not change
+upstream permissions. Start with read-only; only enable write operations locally
+after verifying the client presents any required human confirmation.
 
-- Set `MCP_MODE=server` and `MCP_TOKEN` to a random token of at least 32 characters.
-- Add your public hostname to `MCP_ALLOWED_HOSTS`, retaining the local entries when needed. For example, append `mcp.example.com,mcp.example.com:*` after replacing the example domain.
-- Keep the published Docker port on `127.0.0.1`; terminate HTTPS at a reverse proxy on the host.
+### Operations
 
-[deploy/Caddyfile](deploy/Caddyfile) provides a starting configuration for Caddy running on the host. Replace its hostname, point DNS at the server, and configure Caddy separately. Clients use `https://YOUR_HOST/mcp` and the header `Authorization: Bearer YOUR_TOKEN`. The proxy must preserve this header. The application does not trust forwarded headers or provide TLS itself.
+Stop **both** services before interactive login, configuration, or session
+maintenance. Use `docker compose run --rm telegram-mcp doctor` for local diagnostics;
+use `get_status` while the service is running. Use `docker compose logs` for
+startup errors. After changing the client token or image, recreate both containers
+with `docker compose up -d --force-recreate`; do not rotate the backend token while
+the server is running.
 
-Browser Origin headers are denied by default. This service is designed for MCP hosts making server-to-server requests; it does not enable CORS for direct browser JavaScript. An Origin allowlist does not add OAuth or CORS support.
+The new named volumes are `telegram-profile-v2` and `telegram-origin-token`.
+They are intentionally distinct from the original project's `telegram-session`
+volume and incompatible permission database. Authenticate and configure the new
+profile explicitly; the original volume remains untouched. Back up the private
+profile and token securely while the service is stopped. Never run
+`docker compose down -v` unless you intend to delete the new account state.
 
-## Tools
+For rollback, stop the new services and use the previously verified image, Compose
+file and its original volume. Do not assume database downgrades are safe.
 
-All tools return JSON in both MCP text content and structured content. Dialog IDs are canonical signed decimal strings so JavaScript clients do not lose integer precision. Obtain them from `list_dialogs` or the operator command; names and usernames are not accepted as IDs.
+## Native local debugging
 
-| Tool | Parameters | Result |
-| --- | --- | --- |
-| `list_dialogs` | `limit` (1–100, default 50), optional `cursor` | All dialog metadata with type, current read/write permissions, Telegram send capability hint, and `next_cursor`; no message contents. |
-| `request_dialog_access` | `dialog_id`, `access` (`read` or `write`) | Requests user confirmation, then returns `granted`, `already_granted`, `denied`, or `cancelled`. |
-| `revoke_dialog_access` | `dialog_id`, `access` (`read` or `write`) | Revokes that permission immediately; the other permission is unchanged. |
-| `get_messages` | `dialog_id`, `limit`, optional `before_id`, `since`, `until` | Messages newest first and `next_before_id`. |
-| `send_message` | `dialog_id`, `text`, optional `reply_to_message_id` | `status: "sent"` and the sent message. |
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). No Docker or gateway is required:
 
-Dialog pages sort by numeric ID; pass `next_cursor` to the next call. Listing enumerates the account's dialogs before pagination, so large accounts may take longer. Changes in membership between calls can change the available results.
-
-Read and write grants are independent, apply to one dialog, and persist until revoked. A write grant permits subsequent sends rather than approving only one message. Permissions apply to all authenticated clients of this single-account deployment. Confirmation has a five-minute deadline. Granting or revoking access takes effect without restarting the container. `telegram-mcp dialogs` remains an optional owner diagnostic; it is not a setup requirement.
-
-For history, pass `next_before_id` as `before_id`. `before_id` is exclusive, `since` is inclusive, and `until` is exclusive. Time filters must include a timezone, such as `2026-01-01T09:00:00+03:00`. Each message includes its ID, timestamp, available sender ID, text, reply target, and whether it has media; media files are not downloaded.
-
-Sending accepts nonblank plain text up to 4096 UTF-16 code units. Markdown formatting and link previews are disabled. A reply target must exist in the same dialog. Local write permission does not override Telegram restrictions; capability metadata is only a hint, and Telegram makes the final decision.
-
-Telegram operation and access failures set MCP `isError: true` and return an `error` object with `code`, `message`, optional `retry_after_seconds`, and optional `delivery_status`. Invalid tool arguments can also produce SDK validation errors with `isError: true`.
-
-Delivery status values are:
-
-- `not_attempted`: sending was blocked or failed before the send call.
-- `rejected`: Telegram explicitly rejected the send, including rate limits.
-- `unknown`: the send may have succeeded, but confirmation was lost. Inspect the chat in Telegram before deciding whether to resend.
-
-The service disables Telethon's automatic request retries and automatic flood-wait sleeps. Telegram operations have a 30-second deadline; send preflight and sending each have their own deadline. It never automatically repeats a failed send. It does not deduplicate separate tool calls made by a client, so clients must not blindly retry `send_message`.
-
-## Configuration and account data
-
-| Environment variable | Purpose / default |
-| --- | --- |
-| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Required Telegram application credentials. |
-| `TELEGRAM_SESSION_DIR` | Session storage; `./data` natively, `/data` in Compose. |
-| `MCP_MODE` | `local` (default) or `server`. |
-| `MCP_TOKEN` | Optional locally, required in server mode; at least 32 characters. |
-| `MCP_HOST`, `MCP_PORT` | Native bind address `127.0.0.1:8000`. In Compose, `MCP_PORT` sets the loopback host port (default `8000`) and the container always listens on `0.0.0.0:8000`. |
-| `MCP_ALLOWED_HOSTS` | Explicit Host allowlist; defaults to localhost and loopback with and without ports. Bare `*` is rejected. |
-| `MCP_ALLOWED_ORIGINS` | Exact comma-separated origins; empty denies requests with an Origin header. |
-
-`.env.example` lists the same settings for local and server use: Telegram credentials, `MCP_MODE`, `MCP_TOKEN`, and `MCP_ALLOWED_HOSTS`. Other settings above are optional. Nonempty legacy `TELEGRAM_READ_DIALOG_IDS` or `TELEGRAM_WRITE_DIALOG_IDS` settings produce an actionable configuration error instead of granting access; remove them and use user confirmation.
-
-Telegram credentials come from the environment. Account sessions and permission storage stay in the user's volume; credential values and raw Telegram exceptions are not included in tool results. Applications with access to the environment or volume can still read those secrets or modify permissions. Keep `.env`, session files, and `permissions.sqlite` out of version control and backups intended for sharing. Requested messages are returned to the model for processing.
-
-## Development and verification
-
-Install [uv](https://docs.astral.sh/uv/), then:
-
-```bash
+```sh
 uv sync --locked --python 3.12
-uv run --env-file .env telegram-mcp auth
-uv run --env-file .env telegram-mcp dialogs
-uv run --env-file .env telegram-mcp serve
+uv run --locked telegram-mcp --version
+uv run --locked telegram-mcp login
+uv run --locked telegram-mcp configure
+uv run --locked telegram-mcp serve --transport http
 ```
 
-To test a local image with Compose, build it under the published name with `docker build -t ghcr.io/duby67/telegrammcp:latest .`; `docker compose pull` replaces it with the published image. Pushing a `vX.Y.Z` tag publishes `X.Y.Z`, `X.Y`, and `latest` for amd64 and arm64.
+This standard upstream CLI uses the local user's private configuration and state, not
+the Docker profile. It listens at `127.0.0.1:8765/mcp`; configure clients with
+`telegram-mcp connect` or use upstream STDIO mode. For an isolated debug profile, set
+a separate absolute `TELEGRAM_MCP_CONFIG` and distinct session/token paths in its
+TOML; do not run two session owners against the same files.
 
-Run operator commands before starting `serve`. Native session locking requires a Unix-like environment; Docker is the supported route on Windows. The application uses the MCP SDK 1.x API with dependencies pinned in `uv.lock`.
+## Development
 
-```bash
-uv run pytest -q
-uv run ruff check --select E,W,F,B,I,UP,SIM,FURB,PLW1510,RUF100 --line-length 100 src tests
-uv run ruff format --line-length 100 --check src tests
-uv run mypy --check-untyped-defs --ignore-missing-imports --warn-redundant-casts --warn-unused-ignores src
+```sh
+uv sync --locked --python 3.12
+uv run --locked python -m unittest discover -s tests -v
 git diff --check
 ```
 
-Tests use a fake Telegram client, including a complete exchange through the real MCP client/server SDK. They never log in to Telegram or send real messages. CI also builds the Docker image. A real-account acceptance check must be performed separately with an explicitly chosen test dialog: list it, read its history, send a message, restart the service, and verify the saved session still works.
-
-Scheduled digests, search, OAuth, file transfer, message editing, and reactions are outside this first version. Scheduling belongs to a connected client or a separate scheduler; this service must be running and reachable whenever a task executes.
+Tests validate the installed upstream CLI, configuration and gateway. The container
+CI smoke test starts a new empty profile and checks MCP initialization and exposed
+tools without logging into Telegram. Live acceptance uses one explicitly authorized
+test chat and must be performed separately. The upstream source and published package
+are MIT-licensed; their license/attribution remain in the installed distribution.

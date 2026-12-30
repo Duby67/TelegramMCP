@@ -1,4 +1,7 @@
-# Replace this hostname and add it to MCP_ALLOWED_HOSTS in .env; match the port to MCP_PORT.
+# Optional Caddy running on the VPS host, not the internal gateway.
+# Replace the hostname and ensure this port matches MCP_PORT in .env.
 mcp.example.com {
-    reverse_proxy 127.0.0.1:8000
+	reverse_proxy 127.0.0.1:8000 {
+		flush_interval -1
+	}
 }

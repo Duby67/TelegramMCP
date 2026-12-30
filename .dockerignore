@@ -1,14 +1,12 @@
 *
-
 !Dockerfile
 !pyproject.toml
 !uv.lock
-!src/
-!src/**
+!deploy/
+!deploy/config.toml
+!deploy/gateway.Caddyfile
+!deploy/gateway.sh
+!deploy/healthcheck.py
 
-**/__pycache__/
-**/*.py[cod]
-**/*.session*
-**/permissions.sqlite*
-**/.env
-**/.env.*
+!deploy/licenses/
+!deploy/licenses/Caddy-LICENSE
